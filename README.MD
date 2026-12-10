@@ -1,4 +1,5 @@
 ## About this fork
+To be completely transparent, this fork was created using AI, Claude (on the free plan)!
 
 This is a fork of [Loewe111/voicemeeter-web-remote](https://github.com/Loewe111/voicemeeter-web-remote) (MeeterLink) that adds mobile support, in particular for iPhone / Safari:
 
