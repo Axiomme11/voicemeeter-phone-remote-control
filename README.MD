@@ -1,3 +1,15 @@
+## About this fork
+
+This is a fork of [Loewe111/voicemeeter-web-remote](https://github.com/Loewe111/voicemeeter-web-remote) (MeeterLink) that adds mobile support, in particular for iPhone / Safari:
+
+- **Phone layout**: a responsive layout for small screens (tabs on two rows, channel strips you swipe sideways, stacked detail view and settings). It is picked automatically (narrow screen, or touch screen in landscape) and can be forced in *Settings > User Interface > Layout*. The desktop layout is unchanged.
+- **Touch fixes**: sliders and knobs now use Pointer Events and `touch-action: none`, so dragging a fader no longer scrolls the page on iOS.
+- **Safari compatibility**: the UI no longer crashes on Safari (`ResizeObserver` option `device-pixel-content-box` and a few missing APIs). The WebSocket uses `wss://` when the page is served over HTTPS (reverse proxy).
+- **Safe synchronisation**: the client no longer writes anything to Voicemeeter before it has received its current state, and only sends the values that actually changed (previously the whole channel was sent, which could reset settings to default values).
+- **Basic / Banana support**: the server skips parameters that do not exist on the running Voicemeeter version instead of failing, and the VBAN routing lists adapt to the number of inputs and outputs.
+- **Diagnostics**: a banner shows the connection state, the sync state and any script error, which helps on devices without a console.
+
+
 # MeeterLink
 
 A web-based remote control interface for Voicemeter

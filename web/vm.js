@@ -75,11 +75,12 @@ class VMStrip {
 
     fromObject(object) {
         this.isPhysical = object.isPhysical || false;
-        this.mono = object.mono;
-        this.mute = object.mute;
-        this.solo = object.solo;
-        this.gain = object.gain;
-        this.label = object.label;
+        // keep the current value when the server did not send a field
+        this.mono = object.mono ?? this.mono;
+        this.mute = object.mute ?? this.mute;
+        this.solo = object.solo ?? this.solo;
+        this.gain = object.gain ?? this.gain;
+        this.label = object.label ?? this.label;
         this.pan = object.pan || 0;
         this.limit = object.limit || 0;
         this.denoiser = object.denoiser || 0;
@@ -92,11 +93,11 @@ class VMStrip {
             this.gate = object.gate || this.gate;
             this.denoiser = object.denoiser || 0;
             this.capabilities = {
-                parametric_eq: true,
+                parametric_eq: !!object.eq,
                 band_eq: false,
-                compressor: true,
-                gate: true,
-                denoiser: true,
+                compressor: !!object.compressor,
+                gate: !!object.gate,
+                denoiser: object.denoiser !== undefined,
                 fx: true,
             };
         } else {
@@ -104,7 +105,7 @@ class VMStrip {
             this.eqEnabled = this.bandEq.bass !== 0 || this.bandEq.mid !== 0 || this.bandEq.treble !== 0;
             this.capabilities = {
                 parametric_eq: false,
-                band_eq: true,
+                band_eq: !!object.band_eq,
                 compressor: false,
                 gate: false,
                 denoiser: false,
@@ -177,11 +178,11 @@ class VMBus {
     device_rate = null;
 
     fromObject(object) {
-        this.mono = object.mono;
-        this.mute = object.mute;
-        this.sel = object.sel;
-        this.gain = object.gain;
-        this.label = object.label;
+        this.mono = Boolean(object.mono ?? this.mono); // bus mono is a number (0/1) in Voicemeeter
+        this.mute = object.mute ?? this.mute;
+        this.sel = object.sel ?? this.sel;
+        this.gain = object.gain ?? this.gain;
+        this.label = object.label ?? this.label;
         this.eq = object.eq || this.eq;
         this.fx = object.fx || this.fx;
         this.device = object.device || null;
@@ -192,17 +193,17 @@ class VMBus {
 
         if (object.isPhysical) {
             this.capabilities = {
-                parametric_eq: true,
+                parametric_eq: !!object.eq,
                 band_eq: false,
                 compressor: false,
                 gate: false,
                 denoiser: false,
                 fx: true,
-                delay: true,
+                delay: object.delay !== undefined,
             };
         } else {
             this.capabilities = {
-                parametric_eq: true,
+                parametric_eq: !!object.eq,
                 band_eq: false,
                 compressor: false,
                 gate: false,

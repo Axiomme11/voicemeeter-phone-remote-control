@@ -19,7 +19,8 @@ var setup = {
 
 var settings = {
     sliderMode: 'normal', // normal, safe
-    vuMeterMode: 'mono'
+    vuMeterMode: 'mono',
+    layoutMode: 'auto' // auto, phone, desktop
 }
 
 const canvasManagers = {
@@ -51,7 +52,16 @@ const eqTypeNames = {
     6: 'HIGH SHELF',
 }
 
-const audioContext = new AudioContext();
+var audioContext = null;
+try {
+    audioContext = new (window.AudioContext || window.webkitAudioContext)();
+} catch (e) {
+    console.warn('AudioContext not available, EQ preview disabled:', e);
+}
+
+function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+}
 
 function createChannels(inputs, outputs) {
     // Clear existing channels
@@ -570,7 +580,7 @@ function createDetailsView(channel) {
         });
         detailsChannel.options.compressor.reset = new Button(createDetailsButton('red'), {
             label: 'Reset', onClick: () => {
-                channel.strip.compressor = structuredClone(defaultStrip.compressor);
+                channel.strip.compressor = deepClone(defaultStrip.compressor);
                 channelChanged(channel);
                 updateDetailsView();
                 updateStripIcons(detailsChannel.channelIndex);
@@ -646,7 +656,7 @@ function createDetailsView(channel) {
         });
         detailsChannel.options.gate.reset = new Button(createDetailsButton('red'), {
             label: 'Reset', onClick: () => {
-                channel.strip.gate = structuredClone(defaultStrip.gate);
+                channel.strip.gate = deepClone(defaultStrip.gate);
                 channelChanged(channel);
                 updateDetailsView();
                 updateStripIcons(detailsChannel.channelIndex);
@@ -775,7 +785,7 @@ function detailsViewRerender() {
     if (detailsChannel.wrapper.capabilities.gate) {
         drawGatePreview(canvasManagers.gate, detailsChannel.strip.gate.threshold, detailsChannel.strip.gate.damping);
     }
-    if (detailsChannel.wrapper.capabilities.parametric_eq) {
+    if (detailsChannel.wrapper.capabilities.parametric_eq && audioContext) {
         drawEQPreview(audioContext, canvasManagers.advanced_eq, detailsChannel.wrapper.eq.cells, detailsChannel.wrapper.eq.on);
     }
 }
@@ -960,6 +970,10 @@ function updateVbanOptions(data) {
         elements.route.val(stream.route);
 
         elements.route.find('option').each(function( index ) {
+            if (!inputChannels[index]) { // fewer inputs than the 8 options of the template (Basic / Banana)
+                $(this).remove();
+                return;
+            }
             if (inputChannels[index].strip.label) {
                 $(this).text(`Input ${index + 1} (${inputChannels[index].strip.label})`);
             } else {
@@ -987,6 +1001,10 @@ function updateVbanOptions(data) {
         elements.route.val(stream.route);
 
         elements.route.find('option').each(function( index ) {
+            if (!outputChannels[index]) { // fewer outputs than the 8 options of the template (Basic / Banana)
+                $(this).remove();
+                return;
+            }
             if (outputChannels[index].bus.label) {
                 $(this).text(`Output ${index + 1} (${outputChannels[index].bus.label})`);
             } else {
@@ -1014,6 +1032,10 @@ function updateVbanOptions(data) {
 }
 
 function vbanOptionsChanged(incoming, index) {
+    if (!syncState.vban) {
+        console.warn('VBAN options not synchronised yet, change ignored');
+        return;
+    }
     console.log('VBAN options changed:', incoming, index);
     let message = {
         type: 'vban',
@@ -1178,6 +1200,7 @@ function updateSetup(data) {
 
 function updateBusses(busses) {
     busses.forEach((bus, index) => {
+      try {
         let channel = outputChannels[index];
         channel.bus.fromObject(bus);
         channel.element.find('.channel-label').text(bus.label || `Output ${index + 1}`);
@@ -1192,9 +1215,17 @@ function updateBusses(busses) {
         }
 
         updateBusIcons(index);
+      } catch (e) {
+        reportUpdateError(`output ${index + 1}`, e);
+      }
     });
 
     updateMonitorSettings();
+}
+
+function reportUpdateError(what, error) {
+    console.error(`Error while updating ${what}:`, error);
+    showNotice(`Update error (${what}): ${error.message}`, 'error');
 }
 
 function updateAllBusIcons() {
@@ -1221,12 +1252,13 @@ function updateBusIcons(index) {
 
 function updateStrips(strips) {
     strips.forEach((strip, index) => {
+      try {
         let channel = inputChannels[index];
         channel.strip.fromObject(strip);
         channel.header.label.text(strip.label || `Input ${index + 1}`);
 
         channel.inputs.eq.setValue(channel.strip.eq.on);
-        channel.inputs.eq.hide(!channel.strip.isPhysical); // Hide EQ button for virtual strips
+        channel.inputs.eq.hide(!channel.strip.capabilities.parametric_eq); // Hide EQ button when there is no parametric EQ
         channel.inputs.mono.setValue(channel.strip.mono);
         channel.inputs.mono.hide(!channel.strip.isPhysical); // Hide mono button for virtual strips
         channel.inputs.mute.setValue(channel.strip.mute);
@@ -1238,6 +1270,9 @@ function updateStrips(strips) {
         }
 
         updateStripIcons(index);
+      } catch (e) {
+        reportUpdateError(`input ${index + 1}`, e);
+      }
     });
 }
 
@@ -1317,23 +1352,71 @@ function updateVULevels(levels) {
     });
 }
 
+// Synchronisation with Voicemeeter.
+// The client never writes anything to Voicemeeter before it has received the current
+// state of every strip and bus, and it only sends the values that really changed.
+// Otherwise the default values of a channel that was not synchronised yet would
+// overwrite the Voicemeeter settings as soon as a slider is touched.
+
+var syncState = { strips: false, busses: false, vban: false };
+var syncTimeout = null;
+
+function isSynced() {
+    return syncState.strips && syncState.busses;
+}
+
+function resetSync() {
+    syncState = { strips: false, busses: false, vban: false };
+    clearTimeout(syncTimeout);
+    showNotice('Syncing with Voicemeeter...', 'info');
+    syncTimeout = setTimeout(function() {
+        if (!isSynced()) {
+            showNotice('Voicemeeter settings not received yet. Changes are disabled (see the server log).', 'error');
+        }
+    }, 5000);
+}
+
+function markSynced(what) {
+    syncState[what] = true;
+    if (isSynced()) {
+        clearTimeout(syncTimeout);
+        hideNotice('info');
+    }
+}
+
+function snapshotChannels(channels) {
+    channels.forEach(channel => {
+        const model = channel.type === 'input' ? channel.strip : channel.bus;
+        channel.synced = deepClone(model.asObject());
+    });
+}
+
 function channelChanged(channel) {
-    if (channel.type === 'input') {
-        const strip = channel.strip;
-        sendWebSocket({
-            type: 'strip',
-            index: inputChannels.indexOf(channel),
-            values: strip.asObject()
-        });
+    if (!isSynced()) {
+        console.warn('Not synchronised with Voicemeeter yet, change ignored');
+        return;
     }
-    if (channel.type === 'output') {
-        const bus = channel.bus;
-        sendWebSocket({
-            type: 'bus',
-            index: outputChannels.indexOf(channel),
-            values: bus.asObject()
-        });
-    }
+    const isInput = channel.type === 'input';
+    const current = (isInput ? channel.strip : channel.bus).asObject();
+    const previous = channel.synced || {};
+    const changed = {};
+    Object.keys(current).forEach(key => {
+        if (JSON.stringify(current[key]) !== JSON.stringify(previous[key])) {
+            changed[key] = current[key];
+        }
+    });
+    if (Object.keys(changed).length === 0) return;
+
+    sendWebSocket({
+        type: isInput ? 'strip' : 'bus',
+        index: (isInput ? inputChannels : outputChannels).indexOf(channel),
+        values: changed
+    });
+
+    Object.keys(changed).forEach(key => {
+        previous[key] = changed[key] === undefined ? undefined : deepClone(changed[key]);
+    });
+    channel.synced = previous;
 }
 
 function setStatusIcon(element, status) {
@@ -1351,6 +1434,28 @@ function blinkStatusIcon(element, duration = 100) {
         }, duration);
     }
 }
+
+// Notices (connection state and script errors, visible on devices without a console)
+
+function showNotice(text, kind) {
+    const element = $('#app-notice');
+    if (!element.length) return;
+    element.attr('data-kind', kind || 'info').text(text).show();
+}
+
+function hideNotice(kind) {
+    const element = $('#app-notice');
+    if (!kind || element.attr('data-kind') === kind) element.hide();
+}
+
+window.addEventListener('error', function(event) {
+    const where = event.filename ? ` (${event.filename.split('/').pop()}:${event.lineno})` : '';
+    showNotice(`Script error: ${event.message}${where}`, 'error');
+});
+
+window.addEventListener('unhandledrejection', function(event) {
+    showNotice(`Script error: ${event.reason && event.reason.message || event.reason}`, 'error');
+});
 
 // Websocket connection
 
@@ -1376,10 +1481,19 @@ function websocketTask() {
 var wsTaskInterval;
 
 function connectWebSocket() {
-    ws = new WebSocket(`ws://${location.host}/ws`);
+    const protocol = location.protocol === 'https:' ? 'wss' : 'ws';
+    try {
+        ws = new WebSocket(`${protocol}://${location.host}/ws`);
+    } catch (e) {
+        showNotice(`Cannot open WebSocket: ${e.message}`, 'error');
+        return;
+    }
+    showNotice('Connecting to the server...', 'info');
 
     ws.onopen = function() {
         setStatusIcon($('#status-connected'), 'ok');
+        hideNotice('error');
+        resetSync();
         console.log('WebSocket connection established');
         if (detailsChannel) {
             closeDetailsView();
@@ -1392,6 +1506,7 @@ function connectWebSocket() {
         const data = JSON.parse(event.data);
 
         if (data.setup) {
+            resetSync();
             createChannels(data.setup.inputs, data.setup.outputs);
             updateSetup(data.setup);
             initDevices();
@@ -1402,16 +1517,21 @@ function connectWebSocket() {
         }
         if (data.busses) {
             updateBusses(data.busses);
+            snapshotChannels(outputChannels);
+            markSynced('busses');
             updateDevices();
             console.log('Received busses:', data.busses);
         }
         if (data.strips) {
             updateStrips(data.strips);
+            snapshotChannels(inputChannels);
+            markSynced('strips');
             updateDevices();
             console.log('Received strips:', data.strips);
         }
         if (data.vban) {
             updateVbanOptions(data.vban);
+            markSynced('vban');
             console.log('Received VBAN options:', data.vban);
         }
         // console.log('Received data:', data);
@@ -1419,6 +1539,7 @@ function connectWebSocket() {
 
     ws.onclose = function() {
         setStatusIcon($('#status-connected'), 'error');
+        showNotice('Connection to the server lost. Retrying...', 'info');
         console.log('WebSocket connection closed');
     };
 
@@ -1505,6 +1626,19 @@ function init() {
         settings.vuMeterMode = $(this).val();
         localStorage.setItem('settings', JSON.stringify(settings));
     });
+
+    $('#settings-layout-mode-select').val(settings.layoutMode || 'auto');
+    $('#settings-layout-mode-select').on('change', function() {
+        settings.layoutMode = $(this).val();
+        localStorage.setItem('settings', JSON.stringify(settings));
+        if (window.applyLayoutMode) window.applyLayoutMode();
+        detailsViewRerender();
+    });
+
+    // iPhone Safari has no Fullscreen API: hide the option there
+    if (!document.documentElement.requestFullscreen) {
+        $('#settings-fullscreen-toggle').closest('.settings-setting').hide();
+    }
 
     $('#settings-fullscreen-toggle').on('click', function() {
         if (!document.fullscreenElement) {

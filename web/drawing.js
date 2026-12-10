@@ -221,12 +221,11 @@ function drawEQPreview(audioCtx, canvasM, cells, is_on) {
         if ([3, 4].includes(cells[i].type)) {
             q = -3; 
         }
-        const bqfn = new BiquadFilterNode(audioCtx, {
-            type: eqTypes[cells[i].type],
-            frequency: cells[i].freq,
-            Q: q,
-            gain: cells[i].gain
-        });
+        const bqfn = audioCtx.createBiquadFilter();
+        bqfn.type = eqTypes[cells[i].type];
+        bqfn.frequency.value = cells[i].freq;
+        bqfn.Q.value = q;
+        bqfn.gain.value = cells[i].gain;
         bqfn.getFrequencyResponse(frequencies, magnitudes, phases);
         for (let x = 0; x < width; x++) {
             totalMagnitudes[x] *= magnitudes[x]; // Combine the magnitudes
@@ -279,18 +278,31 @@ class CanvasManager {
             width: 0,
             height: 0
         }
+        this.canvasResizedEvent = new CustomEvent('canvasResized');
         this.resizeObserver = new ResizeObserver((entries) => {
             const entry = entries.find(e => e.target === this.canvas);
             if (!entry) return;
-            this.size.width = entry.devicePixelContentBoxSize[0].inlineSize;
-            this.size.height = entry.devicePixelContentBoxSize[0].blockSize;
+            const box = entry.devicePixelContentBoxSize && entry.devicePixelContentBoxSize[0];
+            if (box) {
+                this.size.width = box.inlineSize;
+                this.size.height = box.blockSize;
+            } else {
+                // Safari has no devicePixelContentBoxSize: compute it from the CSS size
+                const { width, height } = getCanvasSize(this.canvas);
+                this.size.width = width;
+                this.size.height = height;
+            }
+            if (this.canvas.width === this.size.width && this.canvas.height === this.size.height) return;
             this.canvas.width = this.size.width;
             this.canvas.height = this.size.height;
             this.canvas.dispatchEvent(this.canvasResizedEvent);
         });
-        this.resizeObserver.observe(this.canvas, { box: "device-pixel-content-box" });
-
-        this.canvasResizedEvent = new CustomEvent('canvasResized');
+        try {
+            this.resizeObserver.observe(this.canvas, { box: "device-pixel-content-box" });
+        } catch (e) {
+            // Safari throws a TypeError for the "device-pixel-content-box" option
+            this.resizeObserver.observe(this.canvas);
+        }
     }
 
     updateSize() {

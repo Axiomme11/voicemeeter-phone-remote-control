@@ -19,11 +19,19 @@ body {
     color: #ffffff;
     font-family: Arial, sans-serif;
 
+    height: 100vh; /* fallback for browsers without dvh */
     height: 100dvh;
     margin: 0;
+    box-sizing: border-box;
+    /* notch / home indicator of phones (viewport-fit=cover) */
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+    touch-action: manipulation; /* no double-tap zoom delay */
 }
 
 @font-face {
@@ -263,7 +271,11 @@ material-symbol {
     align-items: center;
     gap: 0.5rem;
 
+    -webkit-user-select: none;
     user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none; /* touch drags turn the knob instead of scrolling the page */
 }
 
 .knob.disabled {
@@ -342,9 +354,18 @@ material-symbol {
     align-items: center;
     gap: 0.5rem;
 
+    -webkit-user-select: none;
     user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
 
     flex: 1
+}
+
+/* touch drags on the fader move it instead of scrolling the page */
+.slider .slider-range,
+.slider .slider-knob {
+    touch-action: none;
 }
 
 .slider .slider-range {
@@ -385,6 +406,15 @@ material-symbol {
     outline: 2px solid transparent;
     outline-offset: 0px;
     transition: outline 0.2s ease-in-out, outline-offset 0.2s ease-in-out, top 0.1s ease-in-out;
+}
+
+/* Larger touch target for the fader on touch screens */
+@media (pointer: coarse) {
+    .slider .slider-knob::before {
+        content: '';
+        position: absolute;
+        inset: -0.75rem -1.25rem;
+    }
 }
 
 .slider.dragging .slider-knob {
@@ -965,4 +995,238 @@ material-symbol {
 
 #value-input .modal {
     min-width: 15rem;
+}
+
+/* ========================================================================== */
+/* Notices (connection state, script errors)                                  */
+/* ========================================================================== */
+
+.app-notice {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 2000;
+    padding: 0.5rem 1rem calc(0.5rem + env(safe-area-inset-bottom));
+    font-family: var(--font-text);
+    font-size: 0.8rem;
+    text-align: center;
+    background: #3e6ed6;
+    color: #fff;
+}
+
+.app-notice[data-kind="error"] {
+    background: #d63e3e;
+}
+
+/* ========================================================================== */
+/* PHONE LAYOUT                                                               */
+/* html[data-layout="phone"] is set automatically (small screen / touch) or   */
+/* forced in Settings > User Interface > Layout. Desktop layout is untouched. */
+/* ========================================================================== */
+
+html[data-layout="phone"] * {
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* iOS zooms into inputs with a font smaller than 16px */
+html[data-layout="phone"] input,
+html[data-layout="phone"] select,
+html[data-layout="phone"] textarea,
+html[data-layout="phone"] .settings-input,
+html[data-layout="phone"] .settings-input-with-unit input,
+html[data-layout="phone"] #value-input-field {
+    font-size: 16px;
+}
+
+/* Header */
+
+html[data-layout="phone"] .header {
+    padding: 0.5rem;
+    gap: 0.5rem;
+}
+
+html[data-layout="phone"] .header-title {
+    font-size: 1.1rem;
+}
+
+html[data-layout="phone"] .header-views .header-view {
+    width: auto;
+    padding: 0.6rem 0.5rem;
+    text-align: center;
+    font-size: 0.9rem;
+}
+
+@media (max-width: 700px) {
+    /* portrait: title + status on the first row, tabs on a full-width second row */
+    html[data-layout="phone"] .header {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        grid-template-areas:
+            "title status"
+            "views views";
+        align-items: center;
+        padding-bottom: 0;
+    }
+
+    html[data-layout="phone"] .header-title { grid-area: title; }
+    html[data-layout="phone"] .header-status { grid-area: status; }
+    html[data-layout="phone"] .header .spacer,
+    html[data-layout="phone"] .header-instance-info { display: none !important; }
+
+    html[data-layout="phone"] .header-views {
+        grid-area: views;
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0.25rem;
+    }
+
+    html[data-layout="phone"] .header-views .header-view-seperator { display: none; }
+}
+
+/* Channel view: horizontal swipe through the strips, vertical scroll if needed */
+
+html[data-layout="phone"] .channel-view {
+    padding: 0.25rem;
+    min-height: 0;
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity;
+}
+
+html[data-layout="phone"] .channel-view-group {
+    flex: 0 0 auto;
+    padding: 0.25rem;
+    scroll-snap-align: start;
+}
+
+html[data-layout="phone"] .channel-view-header {
+    justify-content: flex-start;
+    justify-self: start;
+    position: sticky;
+    left: 0.5rem;
+}
+
+html[data-layout="phone"] .channel-view-group .channel-list {
+    gap: 0.25rem;
+}
+
+html[data-layout="phone"] .channel {
+    flex: 0 0 6rem;
+    min-width: 0;
+    padding: 0.5rem 0.4rem;
+    gap: 0.3rem;
+}
+
+html[data-layout="phone"] .button,
+html[data-layout="phone"] .details-button {
+    height: 2.4rem;
+}
+
+html[data-layout="phone"] .button .button-label {
+    font-size: 0.8rem;
+}
+
+/* The fader keeps a minimum height (flex children without a definite height collapse in Safari) */
+html[data-layout="phone"] .slider .slider-range {
+    min-height: 7.5rem;
+    margin: 1rem 0;
+}
+
+/* Details view (expanded channel): the strip stays on the left, the options scroll vertically */
+
+html[data-layout="phone"] .details-view {
+    grid-template-columns: 6rem minmax(0, 1fr);
+    overflow-x: hidden;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    margin: 0.25rem 0;
+    padding: 0.25rem;
+    gap: 0.5rem;
+}
+
+html[data-layout="phone"] .details-view .channel {
+    width: auto;
+    position: sticky;
+    top: 0;
+    align-self: start;
+}
+
+html[data-layout="phone"] .details-view .options {
+    flex-direction: column;
+    min-width: 0;
+}
+
+html[data-layout="phone"] .details-view .options .option {
+    min-width: 0;
+}
+
+html[data-layout="phone"] .details-view .options .option-column {
+    min-width: 0;
+}
+
+html[data-layout="phone"] #options-advanced-eq {
+    flex: none;
+}
+
+html[data-layout="phone"] #advanced-eq-cells {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    grid-template-columns: auto repeat(6, minmax(4.5rem, 1fr));
+}
+
+html[data-layout="phone"] #advanced-eq-preview {
+    min-height: 8rem;
+}
+
+/* Settings: tabs on top instead of a sidebar, wide tables scroll sideways */
+
+html[data-layout="phone"] .settings-view {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    margin: 0.25rem 0;
+}
+
+html[data-layout="phone"] .settings-view .settings-nav-sidebar {
+    flex-direction: row;
+    border-right: none;
+    padding: 0.25rem;
+    overflow-x: auto;
+}
+
+html[data-layout="phone"] .settings-view .settings-nav-item {
+    flex: 1;
+    width: auto;
+    text-align: center;
+    padding: 0.6rem 0.5rem;
+}
+
+html[data-layout="phone"] .settings-view-group {
+    overflow: auto;
+    -webkit-overflow-scrolling: touch;
+    min-height: 0;
+}
+
+html[data-layout="phone"] .settings-view-content {
+    overflow-x: auto;
+}
+
+html[data-layout="phone"] .settings-setting {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding-bottom: 0.5rem;
+}
+
+html[data-layout="phone"] .settings-setting > * {
+    flex: 1 1 10rem;
+}
+
+html[data-layout="phone"] .vban-list,
+html[data-layout="phone"] .device-list {
+    min-width: 58rem;
+}
+
+html[data-layout="phone"] .modal {
+    max-width: 94%;
 }

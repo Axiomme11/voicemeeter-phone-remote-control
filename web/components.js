@@ -49,14 +49,16 @@ class Knob {
 
         this._update();
 
-        this._elements.knob.on('mousedown', (e) => this._dragStart(e));
         this._elements.knob.on('wheel', (e) => this._wheel(e));
-        $(document).on('mouseup', (e) => this._dragEnd(e));
-        $(document).on('mouseleave', (e) => this._dragEnd(e));
-        $(document).on('mousemove', (e) => this._dragMove(e));
-        this.element.on('touchstart', (e) => this._dragStart(e));
-        this.element.on('touchmove', (e) => this._dragMove(e));
-        this.element.on('touchend', (e) => this._dragEnd(e));
+        // Pointer events (mouse, touch and pen) with pointer capture: the drag keeps
+        // working outside the element and the browser does not scroll the page.
+        this.element.on('pointerdown', (e) => this._dragStart(e));
+        this.element.on('pointermove', (e) => this._dragMove(e));
+        this.element.on('pointerup pointercancel lostpointercapture', (e) => this._dragEnd(e));
+        // Fallback for older iOS versions without touch-action support
+        this.element[0].addEventListener('touchmove', (e) => {
+            if (this._drag.dragging) e.preventDefault();
+        }, { passive: false });
         this.element.on('dblclick', (e) => this._reset(e));
         this.element.on('contextmenu', (e) => this._rightClick(e));
     }
@@ -115,9 +117,15 @@ class Knob {
 
     _dragStart(event) {
         if (this.disabled) return;
+        const e = event.originalEvent;
+        // only primary button; with a mouse, only start on the knob itself
+        if (e.pointerType === 'mouse') {
+            if (e.button !== 0) return;
+            if (!$(e.target).closest('.knob-knob').length) return;
+        }
         event.preventDefault();
-        // check if its right mouse button
-        if (event.originalEvent.button === 2) return;
+        try { event.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+        this._drag.pointerId = e.pointerId;
 
         this._drag.startValue = this.value;
         this._drag.startX = this._eventPosition(event.originalEvent).x;
@@ -128,6 +136,9 @@ class Knob {
 
     _dragEnd(event) {
         if (this.disabled) return;
+        if (event && event.originalEvent && this._drag.pointerId !== undefined
+            && event.originalEvent.pointerId !== this._drag.pointerId) return;
+        this._drag.pointerId = undefined;
         clearTimeout(this._drag.startTimer);
         this.element.removeClass('dragging');
         this._drag.dragging = false;
@@ -136,6 +147,7 @@ class Knob {
     _dragMove(event) {
         if (this.disabled) return;
         if (!this._drag.dragging) return;
+        if (event.originalEvent.pointerId !== this._drag.pointerId) return;
         event.preventDefault();
 
         const dx = this._eventPosition(event.originalEvent).x - this._drag.startX;
@@ -175,7 +187,7 @@ class Knob {
     }
 
     _isTouchEvent(event) {
-        return event.type.startsWith('touch');
+        return event.originalEvent.pointerType === 'touch';
     }
 
     setValue(newValue) {
@@ -242,14 +254,16 @@ class Slider {
         }
         this._canvasManager = new CanvasManager(this._elements.vuMeter[0]);
 
-        this._elements.knob.on('mousedown', (e) => this._dragStart(e));
         this.element.on('wheel', (e) => this._wheel(e));
-        $(document).on('mouseup', (e) => this._dragEnd(e));
-        $(document).on('mouseleave', (e) => this._dragEnd(e));
-        $(document).on('mousemove', (e) => this._dragMove(e));
-        this._elements.knob.on('touchstart', (e) => this._dragStart(e));
-        this._elements.knob.on('touchmove', (e) => this._dragMove(e));
-        this._elements.knob.on('touchend', (e) => this._dragEnd(e));
+        // Pointer events (mouse, touch and pen) with pointer capture: the drag keeps
+        // working outside the knob and the browser does not scroll the page.
+        this._elements.knob.on('pointerdown', (e) => this._dragStart(e));
+        this._elements.knob.on('pointermove', (e) => this._dragMove(e));
+        this._elements.knob.on('pointerup pointercancel lostpointercapture', (e) => this._dragEnd(e));
+        // Fallback for older iOS versions without touch-action support
+        this.element[0].addEventListener('touchmove', (e) => {
+            if (this._drag.dragging) e.preventDefault();
+        }, { passive: false });
         this.element.on('dblclick', (e) => this._reset(e));
         this._elements.range.on('click', (e) => this._rangeClick(e));
         this.element.on('contextmenu', (e) => this._rightClick(e));
@@ -296,6 +310,8 @@ class Slider {
 
     _rangeClick(event) {
         if (this.safeMode) return;
+        // a click on the knob itself (e.g. the end of a drag) must not move the value
+        if ($(event.target).closest('.slider-knob').length) return;
 
         const yStart = this._elements.range.offset().top;
         const yEnd = this._elements.range.offset().top + this._elements.range.outerHeight();
@@ -330,8 +346,11 @@ class Slider {
     }
 
     _dragStart(event) {
-        if (event.originalEvent.button == 2) return;
+        const e = event.originalEvent;
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
         event.preventDefault();
+        try { event.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+        this._drag.pointerId = e.pointerId;
 
         const currentY = this._elements.knob.offset().top + this._elements.knob.outerHeight() / 2;
         const deltaMouse = this._eventPosition(event.originalEvent).y - currentY;
@@ -344,6 +363,9 @@ class Slider {
     }
 
     _dragEnd(event) {
+        if (event && event.originalEvent && this._drag.pointerId !== undefined
+            && event.originalEvent.pointerId !== this._drag.pointerId) return;
+        this._drag.pointerId = undefined;
         clearTimeout(this._drag.startTimer);
         this.element.removeClass('dragging');
         this._drag.dragging = false;
@@ -351,6 +373,7 @@ class Slider {
 
     _dragMove(event) {
         if (!this._drag.dragging) return;
+        if (event.originalEvent.pointerId !== this._drag.pointerId) return;
         event.preventDefault();
 
         const yStart = this._elements.range.offset().top;
@@ -387,7 +410,7 @@ class Slider {
     }
 
     _isTouchEvent(event) {
-        return event.type.startsWith('touch');
+        return event.originalEvent.pointerType === 'touch';
     }
 
     _createLabels() {
@@ -473,6 +496,10 @@ class Button {
     }
 
     setValue(value) {
+        // Voicemeeter returns some on/off parameters as numbers (0/1, e.g. bus mono)
+        if (typeof value === 'number') {
+            value = value !== 0;
+        }
         if (typeof value !== 'boolean') {
             throw new Error('Button value must be a boolean');
         }

@@ -2,8 +2,37 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#101010">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="MeeterLink">
+    <link rel="apple-touch-icon" href="images/favicon.png">
     <title>MeeterLink</title>
+    <script>
+        // Layout: "phone" (small screen, touch) or "desktop" (PC / large screen).
+        // Automatic detection, can be forced in Settings > User Interface > Layout.
+        (function () {
+            var root = document.documentElement;
+            function detect() {
+                var preference = 'auto';
+                try {
+                    preference = (JSON.parse(localStorage.getItem('settings')) || {}).layoutMode || 'auto';
+                } catch (e) {}
+                if (preference === 'phone' || preference === 'desktop') return preference;
+                // narrow screen (phone in portrait) or touch screen with little height (phone in landscape)
+                var small = window.matchMedia('(max-width: 700px), (pointer: coarse) and (max-height: 500px)');
+                return small.matches ? 'phone' : 'desktop';
+            }
+            window.applyLayoutMode = function () {
+                root.setAttribute('data-layout', detect());
+            };
+            window.applyLayoutMode();
+            window.addEventListener('resize', window.applyLayoutMode);
+            window.addEventListener('orientationchange', window.applyLayoutMode);
+        })();
+    </script>
     <link rel="icon" href="images/favicon.png" type="image/png">
     <link rel="manifest" href="manifest.json">
     <link rel="stylesheet" href="style.css">
@@ -14,6 +43,7 @@
     <script src="main.js"></script>
 </head>
 <body>
+    <div id="app-notice" class="app-notice" style="display: none;"></div>
     <div class="header">
         <span class="header-title">MeeterLink</span>
         <div class="header-views" id="views">
@@ -141,6 +171,16 @@
                         <select id="settings-slider-mode-select" class="settings-input settings-input-single">
                             <option value="normal">Normal</option>
                             <option value="safe">Safe</option>
+                        </select>
+                    </div>
+                    <div class="settings-setting">
+                        <span class="settings-label">
+                            Layout
+                        </span>
+                        <select id="settings-layout-mode-select" class="settings-input settings-input-single">
+                            <option value="auto">Automatic</option>
+                            <option value="phone">Phone</option>
+                            <option value="desktop">Desktop</option>
                         </select>
                     </div>
                     <div class="settings-setting">

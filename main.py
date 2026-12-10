@@ -64,6 +64,8 @@ async def dirty_check():
             session["dirty"] = True
 
 def serialize_eq(eq):
+    if not eq.channel or not eq.channel[0].cell:
+        raise ValueError("no parametric EQ")
     return {
         "on": eq.on,
         "cells": [
@@ -153,26 +155,57 @@ async def rec_vban(ws, data):
     except Exception as e:
         log.error(f"Error receiving VBAN data: {e}")
 
+_MISSING = object()
+_warned = set()
+
+def _read(fn, what):
+    """Reads a Voicemeeter parameter. Returns _MISSING if it does not exist on this
+    Voicemeeter version (Basic/Banana have less parameters than Potato) instead of
+    making the whole message fail."""
+    try:
+        return fn()
+    except Exception as e:
+        key = (what, type(e).__name__)
+        if key not in _warned:
+            _warned.add(key)
+            log.warning(f"Cannot read {what}: {e} (parameter not available on this Voicemeeter version?)")
+        return _MISSING
+
+def _put(target, key, fn, what):
+    value = _read(fn, what)
+    if value is not _MISSING:
+        target[key] = value
+
+def _apply(what, fn):
+    """Writes a Voicemeeter parameter, one failing parameter must not block the others."""
+    try:
+        fn()
+    except Exception as e:
+        log.error(f"Cannot set {what}: {e}")
+
 async def send_busses(ws):
     try:
         message = {
             "busses": []
         }
         for bus in server['vm'].bus:
+            i = bus.index
+            device = getattr(bus, 'device', None)
             bus_data = {
-                "isPhysical": getattr(bus, 'device', None) is not None,
-                "label": bus.label,
-                "mono": bus.mono,
-                "mute": bus.mute,
-                "sel": bus.sel,
-                "gain": bus.gain,
-                "monitor": bus.monitor,
-                "eq": serialize_eq(bus.eq),
+                "isPhysical": device is not None,
                 "fx": [getattr(bus, output, False) for output in OUTPUT_EFFECT_NAMES],
-                "device": bus.device.name if getattr(bus, 'device', None) else None,
-                "device_rate": bus.device.sr if getattr(bus, 'device', None) else None,
-                "delay": server['vm'].option.delay[bus.index].get() if getattr(bus, 'device', None) else 0
             }
+            _put(bus_data, "label", lambda: bus.label, f"bus {i} label")
+            _put(bus_data, "mono", lambda: bool(bus.mono), f"bus {i} mono")
+            _put(bus_data, "mute", lambda: bus.mute, f"bus {i} mute")
+            _put(bus_data, "sel", lambda: bus.sel, f"bus {i} sel")
+            _put(bus_data, "gain", lambda: bus.gain, f"bus {i} gain")
+            _put(bus_data, "monitor", lambda: bus.monitor, f"bus {i} monitor")
+            _put(bus_data, "eq", lambda: serialize_eq(bus.eq), f"bus {i} eq")
+            if device is not None:
+                _put(bus_data, "device", lambda: device.name, f"bus {i} device")
+                _put(bus_data, "device_rate", lambda: device.sr, f"bus {i} device rate")
+                _put(bus_data, "delay", lambda: server['vm'].option.delay[i].get(), f"bus {i} delay")
             message["busses"].append(bus_data)
         await ws.send_json(message)
     except Exception as e:
@@ -184,133 +217,130 @@ async def send_strips(ws):
             "strips": []
         }
         for strip in server['vm'].strip:
+            i = strip.index
+            is_physical = getattr(strip, 'eq', None) is not None
+            device = getattr(strip, 'device', None)
             strip_data = {
-                "isPhysical": getattr(strip, 'eq', None) is not None,
-                "label": strip.label,
-                "mute": strip.mute,
-                "mono": strip.mono,
-                "solo": strip.solo,
-                "gain": strip.gain,
-                "pan": strip.pan_x,
-                "limit": strip.limit,
-                "denoiser": hasattr(strip, 'denoiser') and strip.denoiser.knob or 0,
+                "isPhysical": is_physical,
                 "routing": [getattr(strip, output, False) for output in OUTPUT_CHANNEL_NAMES],
                 "fx": [getattr(strip, input, False) for input in INPUT_EFFECT_NAMES],
-                "device": strip.device.name if getattr(strip, 'device', None) else None,
-                "device_rate": strip.device.sr if getattr(strip, 'device', None) else None
             }
-            if hasattr(strip, 'eq'):
-                strip_data.update({
-                    "eq": serialize_eq(strip.eq)
-                })
+            _put(strip_data, "label", lambda: strip.label, f"strip {i} label")
+            _put(strip_data, "mute", lambda: strip.mute, f"strip {i} mute")
+            _put(strip_data, "mono", lambda: strip.mono, f"strip {i} mono")
+            _put(strip_data, "solo", lambda: strip.solo, f"strip {i} solo")
+            _put(strip_data, "gain", lambda: strip.gain, f"strip {i} gain")
+            _put(strip_data, "pan", lambda: strip.pan_x, f"strip {i} pan")
+            _put(strip_data, "limit", lambda: strip.limit, f"strip {i} limit")
+            if hasattr(strip, 'denoiser'):
+                _put(strip_data, "denoiser", lambda: strip.denoiser.knob, f"strip {i} denoiser")
+            if device is not None:
+                _put(strip_data, "device", lambda: device.name, f"strip {i} device")
+                _put(strip_data, "device_rate", lambda: device.sr, f"strip {i} device rate")
+            if is_physical:
+                _put(strip_data, "eq", lambda: serialize_eq(strip.eq), f"strip {i} eq")
             else:
-                strip_data.update({
-                    "band_eq": {
-                        "bass": strip.bass,
-                        "mid": strip.mid,
-                        "treble": strip.treble,
-                    }
-                })
+                _put(strip_data, "band_eq", lambda: {
+                    "bass": strip.bass,
+                    "mid": strip.mid,
+                    "treble": strip.treble,
+                }, f"strip {i} band eq")
             if hasattr(strip, 'comp'):
-                strip_data.update({
-                    "compressor": {
-                        "gainin": strip.comp.gainin,
-                        "gainout": strip.comp.gainout,
-                        "ratio": strip.comp.ratio,
-                        "threshold": strip.comp.threshold,
-                        "attack": strip.comp.attack,
-                        "release": strip.comp.release,
-                        "knee": strip.comp.knee,
-                        "makeup": strip.comp.makeup,
-                    }
-                })
+                _put(strip_data, "compressor", lambda: {
+                    "gainin": strip.comp.gainin,
+                    "gainout": strip.comp.gainout,
+                    "ratio": strip.comp.ratio,
+                    "threshold": strip.comp.threshold,
+                    "attack": strip.comp.attack,
+                    "release": strip.comp.release,
+                    "knee": strip.comp.knee,
+                    "makeup": strip.comp.makeup,
+                }, f"strip {i} compressor")
             if hasattr(strip, 'gate'):
-                strip_data.update({
-                    "gate": {
-                        "threshold": strip.gate.threshold,
-                        "damping": strip.gate.damping,
-                        "bpsidechain": strip.gate.bpsidechain,
-                        "attack": strip.gate.attack,
-                        "hold": strip.gate.hold,
-                        "release": strip.gate.release,
-                    }
-                })
+                _put(strip_data, "gate", lambda: {
+                    "threshold": strip.gate.threshold,
+                    "damping": strip.gate.damping,
+                    "bpsidechain": strip.gate.bpsidechain,
+                    "attack": strip.gate.attack,
+                    "hold": strip.gate.hold,
+                    "release": strip.gate.release,
+                }, f"strip {i} gate")
             message["strips"].append(strip_data)
         await ws.send_json(message)
     except Exception as e:
         log.error(f"Error sending strip data: {e}")
 
+# The client only sends the values that changed: every key is optional and only
+# the keys present in the message are written to Voicemeeter.
+
 async def rec_busses(ws, data):
     try:
         bus = server['vm'].bus[data['index']]
-        bus.label = data['values'].get('label', bus.label)
-        bus.mute = data['values'].get('mute', bus.mute)
-        bus.gain = data['values'].get('gain', bus.gain)
-        bus.sel = data['values'].get('sel', bus.sel)
-        bus.mono = data['values'].get('mono', bus.mono)
-        
-        if 'eq' in data['values']:
-            deserialize_eq(bus.eq, data['values']['eq'])
-
-        if data['values'].get('fx', None) is not None:
-            for i, fx_value in enumerate(data['values']['fx']):
-                setattr(bus, OUTPUT_EFFECT_NAMES[i], fx_value)
-
-        if 'delay' in data['values']:
-            server['vm'].option.delay[bus.index].set(data['values']['delay'])
+        values = data.get('values', {})
     except Exception as e:
         log.error(f"Error updating bus: {e}")
+        return
+    i = data['index']
+    for key in ('label', 'mute', 'gain', 'sel'):
+        if key in values:
+            _apply(f"bus {i} {key}", lambda key=key: setattr(bus, key, values[key]))
+    if 'mono' in values:
+        # bus.mono is a number in voicemeeterlib
+        _apply(f"bus {i} mono", lambda: setattr(bus, 'mono', 1 if values['mono'] else 0))
+
+    if 'eq' in values:
+        _apply(f"bus {i} eq", lambda: deserialize_eq(bus.eq, values['eq']))
+
+    if values.get('fx', None) is not None:
+        for n, fx_value in enumerate(values['fx']):
+            _apply(f"bus {i} fx {n}", lambda n=n, fx_value=fx_value: setattr(bus, OUTPUT_EFFECT_NAMES[n], fx_value))
+
+    if 'delay' in values:
+        _apply(f"bus {i} delay", lambda: server['vm'].option.delay[bus.index].set(values['delay']))
 
 async def rec_strips(ws, data):
     try:
         strip = server['vm'].strip[data['index']]
-        strip.label = data['values'].get('label', strip.label)
-        strip.mute = data['values'].get('mute', strip.mute)
-        strip.mono = data['values'].get('mono', strip.mono)
-        strip.solo = data['values'].get('solo', strip.solo)
-        strip.gain = data['values'].get('gain', strip.gain)
-        strip.pan_x = data['values'].get('pan', strip.pan_x)
-        strip.limit = data['values'].get('limit', strip.limit)
-        if hasattr(strip, 'eq'):
-            if 'eq' in data['values']:
-                deserialize_eq(strip.eq, data['values']['eq'])
-        else:
-            if 'band_eq' in data['values']:
-                strip.bass = data['values']['band_eq'].get('bass', strip.bass)
-                strip.mid = data['values']['band_eq'].get('mid', strip.mid)
-                strip.treble = data['values']['band_eq'].get('treble', strip.treble)
-        
-        if hasattr(strip, 'denoiser'):
-            strip.denoiser.knob = data['values'].get('denoiser', strip.denoiser)
-
-        if data['values'].get('routing', None) is not None:
-            for i, enabled in enumerate(data['values']['routing']):
-                setattr(strip, OUTPUT_CHANNEL_NAMES[i], enabled)
-
-        if data['values'].get('fx', None) is not None:
-            for i, fx_value in enumerate(data['values']['fx']):
-                setattr(strip, INPUT_EFFECT_NAMES[i], fx_value)
-
-        if data['values'].get('compressor', None) is not None and hasattr(strip, 'comp'):
-            strip.comp.gainin = data['values']['compressor'].get('gainin', strip.comp.gainin)
-            strip.comp.gainout = data['values']['compressor'].get('gainout', strip.comp.gainout)
-            strip.comp.ratio = data['values']['compressor'].get('ratio', strip.comp.ratio)
-            strip.comp.threshold = data['values']['compressor'].get('threshold', strip.comp.threshold)
-            strip.comp.attack = data['values']['compressor'].get('attack', strip.comp.attack)
-            strip.comp.release = data['values']['compressor'].get('release', strip.comp.release)
-            strip.comp.knee = data['values']['compressor'].get('knee', strip.comp.knee)
-            strip.comp.makeup = data['values']['compressor'].get('makeup', strip.comp.makeup)
-        
-        if data['values'].get('gate', None) and hasattr(strip, 'gate'):
-            strip.gate.threshold = data['values']['gate'].get('threshold', strip.gate.threshold)
-            strip.gate.damping = data['values']['gate'].get('damping', strip.gate.damping)
-            strip.gate.bpsidechain = data['values']['gate'].get('bpsidechain', strip.gate.bpsidechain)
-            strip.gate.attack = data['values']['gate'].get('attack', strip.gate.attack)
-            strip.gate.hold = data['values']['gate'].get('hold', strip.gate.hold)
-            strip.gate.release = data['values']['gate'].get('release', strip.gate.release)
-
+        values = data.get('values', {})
     except Exception as e:
         log.error(f"Error updating strip: {e}")
+        return
+    i = data['index']
+    for key in ('label', 'mute', 'mono', 'solo', 'gain', 'limit'):
+        if key in values:
+            _apply(f"strip {i} {key}", lambda key=key: setattr(strip, key, values[key]))
+    if 'pan' in values:
+        _apply(f"strip {i} pan", lambda: setattr(strip, 'pan_x', values['pan']))
+
+    if hasattr(strip, 'eq'):
+        if 'eq' in values:
+            _apply(f"strip {i} eq", lambda: deserialize_eq(strip.eq, values['eq']))
+    elif 'band_eq' in values:
+        for key in ('bass', 'mid', 'treble'):
+            if key in values['band_eq']:
+                _apply(f"strip {i} {key}", lambda key=key: setattr(strip, key, values['band_eq'][key]))
+
+    if 'denoiser' in values and hasattr(strip, 'denoiser'):
+        _apply(f"strip {i} denoiser", lambda: setattr(strip.denoiser, 'knob', values['denoiser']))
+
+    if values.get('routing', None) is not None:
+        for n, enabled in enumerate(values['routing']):
+            if n < len(OUTPUT_CHANNEL_NAMES):
+                _apply(f"strip {i} routing {n}", lambda n=n, enabled=enabled: setattr(strip, OUTPUT_CHANNEL_NAMES[n], enabled))
+
+    if values.get('fx', None) is not None:
+        for n, fx_value in enumerate(values['fx']):
+            _apply(f"strip {i} fx {n}", lambda n=n, fx_value=fx_value: setattr(strip, INPUT_EFFECT_NAMES[n], fx_value))
+
+    if values.get('compressor', None) is not None and hasattr(strip, 'comp'):
+        for key in ('gainin', 'gainout', 'ratio', 'threshold', 'attack', 'release', 'knee', 'makeup'):
+            if key in values['compressor']:
+                _apply(f"strip {i} compressor {key}", lambda key=key: setattr(strip.comp, key, values['compressor'][key]))
+
+    if values.get('gate', None) and hasattr(strip, 'gate'):
+        for key in ('threshold', 'damping', 'bpsidechain', 'attack', 'hold', 'release'):
+            if key in values['gate']:
+                _apply(f"strip {i} gate {key}", lambda key=key: setattr(strip.gate, key, values['gate'][key]))
 
 async def set_device(ws, data):
     try:
